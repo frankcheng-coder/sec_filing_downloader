@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SEC Filing Downloader</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <h1>SEC Filing Downloader</h1>
+        <form id="downloadForm">
+            <div class="form-group">
+                <label for="ticker">Ticker Symbol</label>
+                <input type="text" id="ticker" name="ticker" placeholder="e.g. TSLA" required maxlength="10">
+            </div>
+            <div class="form-group">
+                <label for="years">Lookback Years</label>
+                <input type="number" id="years" name="years" value="5" min="1" max="30">
+            </div>
+            <div class="form-group">
+                <label>Filing Types</label>
+                <div class="radio-group">
+                    <label><input type="radio" name="filingType" value="10-K"> 10-K only</label>
+                    <label><input type="radio" name="filingType" value="10-Q"> 10-Q only</label>
+                    <label><input type="radio" name="filingType" value="both" checked> Both</label>
+                </div>
+            </div>
+            <button type="submit" id="submitBtn">Download Filings</button>
+        </form>
+
+        <div id="status" class="status hidden"></div>
+
+        <div id="results" class="results hidden">
+            <h2>Results</h2>
+            <div id="summary" class="summary"></div>
+            <table id="fileTable">
+                <thead>
+                    <tr>
+                        <th>Filename</th>
+                        <th>Status</th>
+                        <th>Detail</th>
+                    </tr>
+                </thead>
+                <tbody id="fileTableBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const form = document.getElementById('downloadForm');
+        const submitBtn = document.getElementById('submitBtn');
+        const statusDiv = document.getElementById('status');
+        const resultsDiv = document.getElementById('results');
+        const summaryDiv = document.getElementById('summary');
+        const fileTableBody = document.getElementById('fileTableBody');
+
+        function showStatus(msg, isError) {
+            statusDiv.textContent = msg;
+            statusDiv.className = 'status ' + (isError ? 'error' : 'info');
+            statusDiv.classList.remove('hidden');
+        }
+
+        function hideStatus() {
+            statusDiv.classList.add('hidden');
+        }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            resultsDiv.classList.add('hidden');
+            fileTableBody.innerHTML = '';
+
+            const ticker = document.getElementById('ticker').value.trim();
+            const years = parseInt(document.getElementById('years').value, 10);
+            const filingTypeRadio = document.querySelector('input[name="filingType"]:checked').value;
+
+            let filingTypes;
+            if (filingTypeRadio === 'both') {
+                filingTypes = ['10-K', '10-Q'];
+            } else {
+                filingTypes = [filingTypeRadio];
+            }
+
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Downloading...';
+            showStatus(`Resolving ${ticker} and fetching filings from SEC...`, false);
+
+            try {
+                const resp = await fetch('/api/download-filings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ticker, years, filingTypes: filingTypes }),
+                });
+
+                if (!resp.ok) {
+                    const err = await resp.json();
+                    throw new Error(err.detail || `HTTP ${resp.status}`);
+                }
+
+                const data = await resp.json();
+                hideStatus();
+                renderResults(data);
+
+            } catch (err) {
+                showStatus(`Error: ${err.message}`, true);
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Download Filings';
+            }
+        });
+
+        function renderResults(data) {
+            summaryDiv.innerHTML = `
+                <p><strong>Company:</strong> ${escapeHtml(data.companyName)}</p>
+                <p><strong>CIK:</strong> ${escapeHtml(data.cik)}</p>
+                <p><strong>Filings found:</strong> ${data.found}</p>
+                <p class="count-downloaded"><strong>Downloaded:</strong> ${data.downloaded}</p>
+                <p class="count-skipped"><strong>Skipped:</strong> ${data.skipped}</p>
+                <p class="count-failed"><strong>Failed:</strong> ${data.failed}</p>
+            `;
+
+            fileTableBody.innerHTML = '';
+            for (const f of data.files) {
+                const row = document.createElement('tr');
+                row.className = 'status-' + f.status;
+                row.innerHTML = `
+                    <td>${escapeHtml(f.filename)}</td>
+                    <td><span class="badge badge-${f.status}">${f.status}</span></td>
+                    <td>${escapeHtml(f.detail || '')}</td>
+                `;
+                fileTableBody.appendChild(row);
+            }
+
+            resultsDiv.classList.remove('hidden');
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>
